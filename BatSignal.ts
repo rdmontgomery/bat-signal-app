@@ -36,6 +36,13 @@ export default class BatSignal {
 
   private someone_is_coming = false;
 
+  private readonly DID_BAT_SIGNAL_TURN_ON_VAR = "did_bat_signal_turn_on";
+
+  /** Used for acknowledgement from Arduino device.
+  When Arduino receives bat_signal=true and turns on its projector,
+  it sets this to true. Server then updates local state and resets to false. */
+  private did_bat_signal_turn_on = false;
+
   /* Used to announce Arduino var changes, triggering outgoing SSE message */
   private broadcastChannel = new BroadcastChannel('bat-signal');
 
@@ -79,6 +86,26 @@ export default class BatSignal {
         `CHANGED IN CLOUD: ${this.SOMEONE_IS_COMING_VAR} -> ${this.someone_is_coming}`,
       );
     });
+
+    // Handle acknowledgement from Arduino device
+    this.client.onPropertyValue(this.DID_BAT_SIGNAL_TURN_ON_VAR, (val: boolean) => {
+      this.did_bat_signal_turn_on = val;
+      console.log(
+        `CHANGED IN CLOUD: ${this.DID_BAT_SIGNAL_TURN_ON_VAR} -> ${this.did_bat_signal_turn_on}`,
+      );
+
+      // When Arduino acknowledges it turned on the projector
+      if (val === true) {
+        console.log("RECEIVED ACKNOWLEDGEMENT FROM ARDUINO: Bat Signal projector is ON");
+        // Update local state and broadcast to clients
+        this.bat_signal = true;
+        this.broadcastChannel.postMessage("CHANGED");
+
+        // Reset acknowledgement flag so Arduino can respond to next request
+        this.client!.sendProperty(this.DID_BAT_SIGNAL_TURN_ON_VAR, false);
+        console.log("RESET ACKNOWLEDGEMENT FLAG");
+      }
+    });
   }
 
   /* @throws */
@@ -89,17 +116,22 @@ export default class BatSignal {
   }
 
   /* @throws */
-  private setBatSignal(val: boolean) {
+  private setBatSignal(val: boolean, cloudOnly = false) {
     this.assertIsConnected();
-    this.bat_signal = val;
-    this.client!.sendProperty(this.BAT_SIGNAL_VAR, this.bat_signal);
-    this.broadcastChannel.postMessage("CHANGED");
+    this.client!.sendProperty(this.BAT_SIGNAL_VAR, val);
+
+    // Only update local state and broadcast if not waiting for acknowledgement
+    if (!cloudOnly) {
+      this.bat_signal = val;
+      this.broadcastChannel.postMessage("CHANGED");
+    }
   }
 
   /* @throws */
   on() {
-    this.setBatSignal(true);
-    console.log("TURNED ON BAT SIGNAL");
+    // Send to cloud only, wait for Arduino acknowledgement before updating local state
+    this.setBatSignal(true, true);
+    console.log("SENT BAT SIGNAL REQUEST TO ARDUINO (waiting for acknowledgement)");
   }
 
   /* @throws */
